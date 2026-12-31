@@ -3,7 +3,7 @@
 
 import pandas as pd
 import numpy as np
-import pkg_resources
+import os
 import random
 from sklearn.ensemble import RandomForestClassifier
 
@@ -43,9 +43,14 @@ def initEpiPredictor(epi_size = 15, n_jobs=6, random_state=42, testset_size = 0)
     clf.fit(X_train,y_train)
     return(clf, ((X_test, y_test), (X_train, y_train)))
 
+TRAININGDATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'trainingdata')
+
 def getPEDSTrainingSet(epi_size):
-    stream_feat = pkg_resources.resource_stream(__name__, 'trainingdata/peds_features_'+str(epi_size) + 'mer.csv')
-    stream_label = pkg_resources.resource_stream(__name__, 'trainingdata/peds_labels_'+str(epi_size) + 'mer.csv')
+    stream_feat = os.path.join(TRAININGDATA_DIR, 'peds_features_'+str(epi_size) + 'mer.csv')
+    stream_label = os.path.join(TRAININGDATA_DIR, 'peds_labels_'+str(epi_size) + 'mer.csv')
+    for stream in (stream_feat, stream_label):
+        if not os.path.exists(stream):
+            raise FileNotFoundError("No training data for a tile size of " + str(epi_size) + ": " + stream)
     feat = pd.read_table(stream_feat, sep=",", index_col = 0)
     labs = pd.read_table(stream_label, sep=",", index_col = 0)
     labs=labs["reactivity_binary"]

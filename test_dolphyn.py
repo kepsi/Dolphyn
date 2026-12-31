@@ -75,3 +75,19 @@ def test_findEpitopes_skips_sequences_shorter_than_the_tile(tmp_path):
     assert epitopes == D.findEpitopes(
         protein_seq_file=write(tmp_path / "flat.faa", ">p1\n%s\n" % SEQ),
         epitile_size=15)
+
+
+def test_getPEDSTrainingSet_without_pkg_resources():
+    feat, labs = D.getPEDSTrainingSet(15)
+    assert len(feat) == len(labs) > 0
+    assert set(labs.unique()) <= {0, 1}
+    assert "sc_hydrophobic" in feat.columns
+
+
+def test_getPEDSTrainingSet_reports_a_missing_tile_size():
+    try:
+        D.getPEDSTrainingSet(74)
+    except FileNotFoundError as e:
+        assert "74" in str(e)
+    else:
+        raise AssertionError("expected FileNotFoundError")
