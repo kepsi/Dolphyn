@@ -44,3 +44,34 @@ def test_kmer_features_of_protein():
         assert feat[aa].iloc[-1] == seq[-k:].count(aa)
     assert feat["MK"].iloc[0] == 1
     assert feat["MK"].iloc[-1] == 0
+
+
+SEQ = ("MAISAYIGIPGSGKSYEAVYNVIIPAFTSGRRVVTNIYGLQKDKITERYPDATGEI"
+       "IVVDNDDVLKADFFPFKG")
+
+
+def write(path, text):
+    path.write_text(text)
+    return str(path)
+
+
+def test_readProteinSequences_joins_wrapped_lines(tmp_path):
+    faa = write(tmp_path / "wrapped.faa",
+                ">p1\n%s\n%s\n\n>p2\n%s\n" % (SEQ[:40], SEQ[40:], SEQ))
+    records = list(D.readProteinSequences(faa))
+    assert records == [("p1", SEQ), ("p2", SEQ)]
+
+
+def test_findEpitopes_is_unaffected_by_line_wrapping(tmp_path):
+    flat = write(tmp_path / "flat.faa", ">p1\n%s\n" % SEQ)
+    wrapped = write(tmp_path / "wrapped.faa", ">p1\n%s\n%s\n" % (SEQ[:40], SEQ[40:]))
+    assert D.findEpitopes(protein_seq_file=flat, epitile_size=15) == \
+        D.findEpitopes(protein_seq_file=wrapped, epitile_size=15)
+
+
+def test_findEpitopes_skips_sequences_shorter_than_the_tile(tmp_path):
+    faa = write(tmp_path / "short.faa", ">too_short\nMKTAYI\n>p1\n%s\n" % SEQ)
+    epitopes = D.findEpitopes(protein_seq_file=faa, epitile_size=15)
+    assert epitopes == D.findEpitopes(
+        protein_seq_file=write(tmp_path / "flat.faa", ">p1\n%s\n" % SEQ),
+        epitile_size=15)
