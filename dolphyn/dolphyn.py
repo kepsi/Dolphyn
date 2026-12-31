@@ -3,7 +3,7 @@
 
 import pandas as pd
 import numpy as np
-import pkg_resources
+import os
 import random
 from sklearn.ensemble import RandomForestClassifier
 
@@ -11,11 +11,11 @@ def balance_DS(X, y, random_state=42):
     wildtypeIDs = set([item[0] for item in X.index.str.split("_")])
     random.seed(random_state)
     size_smaller_group = y.value_counts().min()
-    pos_IDs = set(y[y==1].index)
-    neg_IDs = set(y[y==0].index)
+    pos_IDs = sorted(set(y[y==1].index))
+    neg_IDs = sorted(set(y[y==0].index))
     neg_IDs= random.sample(neg_IDs, size_smaller_group)
     pos_IDs= random.sample(pos_IDs, size_smaller_group)
-    balancedIDs = set(pos_IDs + neg_IDs)
+    balancedIDs = pos_IDs + neg_IDs
     y_bal = y.loc[balancedIDs,]
     X_bal = X.loc[balancedIDs,]    
     return(X_bal, y_bal)
@@ -23,7 +23,7 @@ def balance_DS(X, y, random_state=42):
 def train_test_split_wildtypes(X, y, test_size, random_state=42):
     wildtypeIDs = set([item[0] for item in X.index.str.split("_")])
     random.seed(random_state)
-    test_IDs = random.sample(wildtypeIDs, int(test_size*len(wildtypeIDs)))
+    test_IDs = random.sample(sorted(wildtypeIDs), int(test_size*len(wildtypeIDs)))
     train_IDs = wildtypeIDs.difference(test_IDs)
     X_train = X.iloc[[item[0] in train_IDs for item in X.index.str.split("_")],:]
     X_test = X.iloc[[item[0] in test_IDs for item in X.index.str.split("_")],:]
@@ -43,9 +43,14 @@ def initEpiPredictor(epi_size = 15, n_jobs=6, random_state=42, testset_size = 0)
     clf.fit(X_train,y_train)
     return(clf, ((X_test, y_test), (X_train, y_train)))
 
+TRAININGDATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'trainingdata')
+
 def getPEDSTrainingSet(epi_size):
-    stream_feat = pkg_resources.resource_stream(__name__, 'trainingdata/peds_features_'+str(epi_size) + 'mer.csv')
-    stream_label = pkg_resources.resource_stream(__name__, 'trainingdata/peds_labels_'+str(epi_size) + 'mer.csv')
+    stream_feat = os.path.join(TRAININGDATA_DIR, 'peds_features_'+str(epi_size) + 'mer.csv')
+    stream_label = os.path.join(TRAININGDATA_DIR, 'peds_labels_'+str(epi_size) + 'mer.csv')
+    for stream in (stream_feat, stream_label):
+        if not os.path.exists(stream):
+            raise FileNotFoundError("No training data for a tile size of " + str(epi_size) + ": " + stream)
     feat = pd.read_table(stream_feat, sep=",", index_col = 0)
     labs = pd.read_table(stream_label, sep=",", index_col = 0)
     labs=labs["reactivity_binary"]
@@ -89,8 +94,7 @@ def kmer_features_of_protein(seq, k):
     diam_seq = get_diam(seq)
     lk1 = l-k+1
     for f in FEATURE_LIST:
-        feat[f] = [0] * (l-k+1)    
-    feat = pd.DataFrame(feat)    
+        feat[f] = np.zeros(l-k+1, dtype=int)
     for i in range(0,l):
         aa = seq[i]
         feat[aa][max(0,i-k+1):min(lk1,i+1)] += 1
@@ -102,7 +106,7 @@ def kmer_features_of_protein(seq, k):
         feat[double][max(0,i-k+2):min(lk1,i+1)] += 1
         diam_double = diam_seq[i:i+2]
         feat["d_" + diam_double][max(0,i-k+2):min(lk1,i+1)] += 1
-    return(feat)  
+    return(pd.DataFrame(feat))
 
 AA_FEAT = {'A':["sc_hydrophobic", "d_S"], 
            'R':["sc_poseleccharged", "d_K"], 
@@ -126,51 +130,69 @@ AA_FEAT = {'A':["sc_hydrophobic", "d_S"],
            'V':["sc_hydrophobic", "d_I"]
           }
 
+def readProteinSequences(protein_seq_file):
+    """Yield (name, sequence) for each record, joining wrapped sequence lines."""
+    protein = None
+    seq = []
+    with open(protein_seq_file, "r") as org:
+        for line in org:
+            line = line.strip()
+            if not line:
+                continue
+            if line.startswith(">"):
+                if protein is not None:
+                    yield protein, "".join(seq)
+                protein = line[1:]
+                seq = []
+            else:
+                seq.append(line)
+    if protein is not None:
+        yield protein, "".join(seq)
+
 def findEpitopes(protein_seq_file, epitile_size, testrun = 0, epitope_probability_cutoff = 0.5):
     count = 0
+    skipped = []
     global_epitopes = {}   
     ep, _ = initEpiPredictor(epitile_size)    
     
-    with open(protein_seq_file, "r") as org:
-        for line in org.readlines():
-            line = line.strip()
-            if testrun!= 0 and count/2 > testrun:
-                break
-            count = count + 1
+    for protein, pseq in readProteinSequences(protein_seq_file):
+        if testrun!= 0 and count >= testrun:
+            break
+        count = count + 1
 
-            if (count/2)%500 == 0:
-                print(str(count/2), "sequences done")
+        if count%500 == 0:
+            print(str(count), "sequences done")
 
-            if line.startswith(">"):
-                protein = line[1:]
-            else:
-                pseq = line
-                protein_length = len(pseq)
-                epitope_proba_atpos = {}
+        if len(pseq) < epitile_size:
+            skipped.append(protein)
+        else:
+            epitope_proba_atpos = {}
 
-                prot_15mer_feat = kmer_features_of_protein(pseq,epitile_size)
-                probas = [class_proba[1] for class_proba in ep.predict_proba(prot_15mer_feat)]
-                for startpos in range(len(pseq)-epitile_size):
-                    epitope_proba_atpos[startpos] = np.min(probas[startpos:startpos+3])
+            prot_15mer_feat = kmer_features_of_protein(pseq,epitile_size)
+            probas = [class_proba[1] for class_proba in ep.predict_proba(prot_15mer_feat)]
+            for startpos in range(len(pseq)-epitile_size):
+                epitope_proba_atpos[startpos] = np.min(probas[startpos:startpos+3])
 
-                while len(epitope_proba_atpos)>0:
-                    max_epi_proba_pos = max(epitope_proba_atpos, key=epitope_proba_atpos.get) 
-                    min_epi_proba = epitope_proba_atpos[max_epi_proba_pos]
-                    offset = np.argmax(probas[max_epi_proba_pos:max_epi_proba_pos+3])
-                    max_epi_proba_pos+=offset
-                    epi_proba = probas[max_epi_proba_pos]
-                    epi_seq = pseq[max_epi_proba_pos:max_epi_proba_pos+epitile_size]
-                    if min_epi_proba < epitope_probability_cutoff :
-                        break
-                    else:
-                        if epi_seq not in global_epitopes:
-                            global_epitopes[epi_seq] = {"probability":epi_proba,"proteins":[],"start_pos":[]}   
-                        global_epitopes[epi_seq]["proteins"].append(protein)                    
-                        global_epitopes[epi_seq]["start_pos"].append(max_epi_proba_pos)                   
+            while len(epitope_proba_atpos)>0:
+                max_epi_proba_pos = max(epitope_proba_atpos, key=epitope_proba_atpos.get) 
+                min_epi_proba = epitope_proba_atpos[max_epi_proba_pos]
+                offset = np.argmax(probas[max_epi_proba_pos:max_epi_proba_pos+3])
+                max_epi_proba_pos+=offset
+                epi_proba = probas[max_epi_proba_pos]
+                epi_seq = pseq[max_epi_proba_pos:max_epi_proba_pos+epitile_size]
+                if min_epi_proba < epitope_probability_cutoff :
+                    break
+                else:
+                    if epi_seq not in global_epitopes:
+                        global_epitopes[epi_seq] = {"probability":epi_proba,"proteins":[],"start_pos":[]}   
+                    global_epitopes[epi_seq]["proteins"].append(protein)                    
+                    global_epitopes[epi_seq]["start_pos"].append(max_epi_proba_pos)                   
 
-                        for pos in range(max_epi_proba_pos-epitile_size, max_epi_proba_pos+epitile_size):
-                            if pos in epitope_proba_atpos:
-                                del epitope_proba_atpos[pos]
+                    for pos in range(max_epi_proba_pos-epitile_size, max_epi_proba_pos+epitile_size):
+                        if pos in epitope_proba_atpos:
+                            del epitope_proba_atpos[pos]
+    if skipped:
+        print(str(len(skipped)), "sequences skipped: shorter than the tile size of", str(epitile_size))
     return(global_epitopes)
 
 def saveGlobalEpitopes(global_epitopes, filename):
