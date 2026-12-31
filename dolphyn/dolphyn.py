@@ -11,11 +11,11 @@ def balance_DS(X, y, random_state=42):
     wildtypeIDs = set([item[0] for item in X.index.str.split("_")])
     random.seed(random_state)
     size_smaller_group = y.value_counts().min()
-    pos_IDs = set(y[y==1].index)
-    neg_IDs = set(y[y==0].index)
+    pos_IDs = sorted(set(y[y==1].index))
+    neg_IDs = sorted(set(y[y==0].index))
     neg_IDs= random.sample(neg_IDs, size_smaller_group)
     pos_IDs= random.sample(pos_IDs, size_smaller_group)
-    balancedIDs = set(pos_IDs + neg_IDs)
+    balancedIDs = pos_IDs + neg_IDs
     y_bal = y.loc[balancedIDs,]
     X_bal = X.loc[balancedIDs,]    
     return(X_bal, y_bal)
@@ -23,7 +23,7 @@ def balance_DS(X, y, random_state=42):
 def train_test_split_wildtypes(X, y, test_size, random_state=42):
     wildtypeIDs = set([item[0] for item in X.index.str.split("_")])
     random.seed(random_state)
-    test_IDs = random.sample(wildtypeIDs, int(test_size*len(wildtypeIDs)))
+    test_IDs = random.sample(sorted(wildtypeIDs), int(test_size*len(wildtypeIDs)))
     train_IDs = wildtypeIDs.difference(test_IDs)
     X_train = X.iloc[[item[0] in train_IDs for item in X.index.str.split("_")],:]
     X_test = X.iloc[[item[0] in test_IDs for item in X.index.str.split("_")],:]
@@ -89,8 +89,7 @@ def kmer_features_of_protein(seq, k):
     diam_seq = get_diam(seq)
     lk1 = l-k+1
     for f in FEATURE_LIST:
-        feat[f] = [0] * (l-k+1)    
-    feat = pd.DataFrame(feat)    
+        feat[f] = np.zeros(l-k+1, dtype=int)
     for i in range(0,l):
         aa = seq[i]
         feat[aa][max(0,i-k+1):min(lk1,i+1)] += 1
@@ -102,7 +101,7 @@ def kmer_features_of_protein(seq, k):
         feat[double][max(0,i-k+2):min(lk1,i+1)] += 1
         diam_double = diam_seq[i:i+2]
         feat["d_" + diam_double][max(0,i-k+2):min(lk1,i+1)] += 1
-    return(feat)  
+    return(pd.DataFrame(feat))
 
 AA_FEAT = {'A':["sc_hydrophobic", "d_S"], 
            'R':["sc_poseleccharged", "d_K"], 
